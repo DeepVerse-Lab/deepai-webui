@@ -54,6 +54,7 @@
 	import DeleteConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 
 	import Error from './Error.svelte';
+	import GeneratingIndicator from './GeneratingIndicator.svelte';
 	import Citations from './Citations.svelte';
 	import CodeExecutions from './CodeExecutions.svelte';
 	import ContentRenderer from './ContentRenderer.svelte';
@@ -1023,12 +1024,8 @@
 								/>
 							{/if}
 
-							{#if !compacting && !message.done && !message.error && (hasResponseContent || !hasVisibleStatus)}
-								<div class="text-[0.90625rem] leading-relaxed">
-									<span
-										class="inline-block w-[0.125rem] h-3.5 bg-base-400 dark:bg-base-500 ms-0.5 animate-cursor-pulse align-text-bottom"
-									></span>
-								</div>
+							{#if !compacting && !message.done && !message.error}
+								<GeneratingIndicator startedAt={message?.timestamp} />
 							{/if}
 
 							{#if message?.error}
