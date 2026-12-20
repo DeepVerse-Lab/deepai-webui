@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 import time
@@ -60,6 +61,7 @@ from open_webui.models.config import Config
 from open_webui.models.groups import Groups
 from open_webui.models.oauth_sessions import OAuthSessions
 from open_webui.models.users import (
+    ApiKey as ApiKeyRow,
     UpdateProfileForm,
     UserModel,
     UserProfileImageResponse,
@@ -98,6 +100,7 @@ from open_webui.utils.sessions import (
     start_session,
 )
 from pydantic import AliasChoices, BaseModel, Field, SecretStr, StrictStr, field_validator
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1755,6 +1758,132 @@ async def get_api_key(request: Request, user=Depends(get_current_user), db: Asyn
         }
     else:
         raise HTTPException(404, detail=ERROR_MESSAGES.API_KEY_NOT_FOUND)
+
+
+
+# --- DeepAI: multiple API keys with per-key weekly token limits ---
+class ApiKeyCreateForm(BaseModel):
+    name: str = 'API Key'
+    limit_tokens: int | None = None
+    replace_name: bool = False
+
+
+class ApiKeyUpdateForm(BaseModel):
+    name: str | None = None
+    limit_tokens: int | None = None
+
+
+def _clean_key_name(name: str | None) -> str:
+    name = (name or 'API Key').strip()[:60]
+    return name or 'API Key'
+
+
+def _clean_key_limit(limit) -> int | None:
+    if limit is None:
+        return None
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0 or limit > 100_000_000:
+        raise HTTPException(400, detail='limit_tokens must be a positive number (max 100,000,000) or null for no per-key limit.')
+    return limit
+
+
+def _api_key_info(row) -> dict:
+    data = row.data or {}
+    return {
+        'id': row.id,
+        'name': data.get('name') or 'API Key',
+        'hint': data.get('hint') or 'sk-…',
+        'limit_tokens': data.get('limit_tokens'),
+        'created_at': row.created_at,
+        'last_used_at': row.last_used_at,
+    }
+
+
+@router.get('/api_keys')
+async def list_api_keys(request: Request, user=Depends(get_current_user), db: AsyncSession = Depends(get_async_session)):
+    await _check_api_key_permission(request, user, db)
+    result = await db.execute(
+        select(ApiKeyRow).where(ApiKeyRow.user_id == user.id).order_by(ApiKeyRow.created_at.asc())
+    )
+    return [_api_key_info(row) for row in result.scalars().all()]
+
+
+@router.post('/api_keys')
+async def create_named_api_key(
+    form_data: ApiKeyCreateForm,
+    request: Request,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_session),
+):
+    await _check_api_key_permission(request, user, db)
+    await require_recent_auth(request)
+    name = _clean_key_name(form_data.name)
+    limit = _clean_key_limit(form_data.limit_tokens)
+    result = await db.execute(select(ApiKeyRow).where(ApiKeyRow.user_id == user.id))
+    rows = result.scalars().all()
+    if form_data.replace_name:
+        for row in rows:
+            if (row.data or {}).get('name') == name:
+                await db.delete(row)
+        rows = [r for r in rows if (r.data or {}).get('name') != name]
+    if len(rows) >= 20:
+        raise HTTPException(400, detail='Maximum 20 API keys per account. Delete an old key first.')
+    api_key = create_api_key()
+    now_ts = int(time.time())
+    row = ApiKeyRow(
+        id=f'key_{uuid.uuid4().hex}',
+        user_id=user.id,
+        key=hashlib.sha256(api_key.encode()).hexdigest(),
+        data={'hint': f'{api_key[:3]}…{api_key[-4:]}', 'name': name, 'limit_tokens': limit},
+        created_at=now_ts,
+        updated_at=now_ts,
+    )
+    db.add(row)
+    await db.commit()
+    return {**_api_key_info(row), 'api_key': api_key}
+
+
+@router.put('/api_keys/{key_id}')
+async def update_named_api_key(
+    key_id: str,
+    form_data: ApiKeyUpdateForm,
+    request: Request,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_session),
+):
+    await _check_api_key_permission(request, user, db)
+    result = await db.execute(
+        select(ApiKeyRow).where(ApiKeyRow.id == key_id, ApiKeyRow.user_id == user.id)
+    )
+    row = result.scalars().first()
+    if not row:
+        raise HTTPException(404, detail='API key not found.')
+    data = dict(row.data or {})
+    if form_data.name is not None:
+        data['name'] = _clean_key_name(form_data.name)
+    if 'limit_tokens' in form_data.model_fields_set:
+        data['limit_tokens'] = _clean_key_limit(form_data.limit_tokens)
+    row.data = data
+    row.updated_at = int(time.time())
+    await db.commit()
+    return _api_key_info(row)
+
+
+@router.delete('/api_keys/{key_id}')
+async def delete_named_api_key(
+    key_id: str,
+    request: Request,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_session),
+):
+    await _check_api_key_permission(request, user, db)
+    await require_recent_auth(request)
+    result = await db.execute(
+        delete(ApiKeyRow).where(ApiKeyRow.id == key_id, ApiKeyRow.user_id == user.id)
+    )
+    await db.commit()
+    if not result.rowcount:
+        raise HTTPException(404, detail='API key not found.')
+    return True
 
 
 # Token Exchange

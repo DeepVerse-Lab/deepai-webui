@@ -705,13 +705,9 @@
 				role="menuitem"
 				class="flex h-[1.6875rem] items-center gap-2 rounded-xl px-2 text-[0.8125rem] w-full hover:bg-base-50/60 dark:hover:bg-base-800/60 transition cursor-pointer select-none"
 				type="button"
-				on:click={async () => {
+				on:click={() => {
 					show = false;
-					await showSettings.set('account');
-					if ($mobile) {
-						await tick();
-						showSidebar.set(false);
-					}
+					window.location.href = '/api-keys';
 				}}
 			>
 				<div class="self-center">

@@ -953,12 +953,13 @@ class UsersTable:
 
     async def get_user_api_key_hint_by_id(self, id: str, db: AsyncSession | None = None) -> str | None:
         async with get_async_db_context(db) as session:
-            api_key = (await session.execute(select(ApiKey).where(ApiKey.user_id == id))).scalars().first()
+            rows = (await session.execute(select(ApiKey).where(ApiKey.user_id == id))).scalars().all()
+            api_key = next((r for r in rows if r.id == f'key_{id}'), rows[0] if rows else None)
             return (api_key.data or {}).get('hint') if api_key else None
 
     async def update_user_api_key_by_id(self, id: str, api_key: str, db: AsyncSession | None = None) -> bool:
         async with get_async_db_context(db) as session:
-            await session.execute(delete(ApiKey).where(ApiKey.user_id == id))
+            await session.execute(delete(ApiKey).where(ApiKey.id == f'key_{id}'))
             now_ts = int(time.time())
             new_key = ApiKey(
                 id=f'key_{id}',
@@ -974,7 +975,7 @@ class UsersTable:
 
     async def delete_user_api_key_by_id(self, id: str, db: AsyncSession | None = None) -> bool:
         async with get_async_db_context(db) as session:
-            await session.execute(delete(ApiKey).where(ApiKey.user_id == id))
+            await session.execute(delete(ApiKey).where(ApiKey.id == f'key_{id}'))
             await session.commit()
             return True
 
