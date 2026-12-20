@@ -219,9 +219,8 @@
 	let showDeleteConfirm = false;
 
 	let model = null;
-	$: localizedModelName = model
-		? resolveLocalizedModelName(model, $i18n.language)
-		: message.modelName || message.model;
+	// DeepAI: reply header always shows DeepAI, never the selected model name
+	$: localizedModelName = 'DeepAI';
 	$: model = ($models ?? []).find((m) => m.id === message.model);
 	$: selectedModel = message?.selectedModelId
 		? ($models ?? []).find((m) => m.id === message.selectedModelId)
@@ -229,7 +228,7 @@
 	$: selectedModelName = selectedModel
 		? resolveLocalizedModelName(selectedModel, $i18n.language)
 		: message?.selectedModelId;
-	$: showSelectedModel = !!message?.selectedModelId && message?.strategy !== 'random';
+	$: showSelectedModel = false;
 	$: responseTimestamp = message?.meta?.response_ended_at ?? message?.timestamp;
 
 	$: parentMessage = history.messages[message?.parentId];
@@ -758,7 +757,7 @@
 	>
 		<div class={`shrink-0 ltr:mr-2 rtl:ml-2 hidden @lg:flex mt-0.5 `}>
 			<ProfileImage
-				src={`${WEBUI_API_BASE_URL}/models/model/profile/image?id=${model?.id ?? message.model}&lang=${$i18n.language}&v=${model?.info?.updated_at}`}
+				src={`${WEBUI_BASE_URL}/static/favicon.png`}
 				className={'size-6 assistant-message-profile-image rounded-lg!'}
 			/>
 		</div>

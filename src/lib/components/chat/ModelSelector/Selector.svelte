@@ -233,11 +233,8 @@
 	$: primaryValue = selectedValues[0] ?? '';
 	$: selectedModel = items.find((item) => item.value === primaryValue) ?? '';
 	$: selectedCount = selectedValues.filter(Boolean).length;
-	$: triggerLabel = selectedModel
-		? compareEnabled && selectedCount > 1
-			? `${selectedModel.label} +${selectedCount - 1}`
-			: selectedModel.label
-		: (placeholder ?? $i18n.t('Select a model'));
+	// DeepAI: header always shows DeepAI, never the selected model name
+	$: triggerLabel = 'DeepAI';
 
 	let searchValue = '';
 
