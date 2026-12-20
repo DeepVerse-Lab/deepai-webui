@@ -2575,6 +2575,27 @@
 				message?.role === 'assistant' && !message.done && (message.childrenIds?.length ?? 0) === 0
 		);
 
+	// DeepAI state fix: socket reconnects can drop completion events, leaving a
+	// saved answer invisible until navigation. While (and only while) a reply
+	// is pending on this page, recover from the server every 3s so streaming/
+	// completed content renders in place. This is chat-detail only, stops when
+	// done, and does not touch sidebar lists.
+	let pendingRecoveryTimer: ReturnType<typeof setInterval> | null = null;
+	$: {
+		const pending = $chatId && !$temporaryChat && hasPendingAssistantLeaf();
+		if (pending && !pendingRecoveryTimer) {
+			pendingRecoveryTimer = setInterval(() => {
+				if ($chatId && hasPendingAssistantLeaf()) void refreshChat();
+			}, 3000);
+		} else if (!pending && pendingRecoveryTimer) {
+			clearInterval(pendingRecoveryTimer);
+			pendingRecoveryTimer = null;
+		}
+	}
+	onDestroy(() => {
+		if (pendingRecoveryTimer) clearInterval(pendingRecoveryTimer);
+	});
+
 	const handleSocketConnect = async () => {
 		sessionId = $socket?.id;
 		clearTyping();
@@ -4685,6 +4706,7 @@
 			);
 
 			history.messages[message.id] = message;
+			history = history;
 
 			await tick();
 			if (shouldAutoScrollResponse()) {
