@@ -195,7 +195,7 @@
 			} else if (event?.data?.type === 'access:updated') void refreshAccess();
 		};
 		socketInstance?.on('events', eventHandler);
-		const unsubscribe = onSocketRestored(changed);
+		const unsubscribe = () => {}; // DeepAI: no refetch on socket reconnect
 		return () => {
 			socketInstance?.off('events', eventHandler);
 			unsubscribe();

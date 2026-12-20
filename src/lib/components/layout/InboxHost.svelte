@@ -89,7 +89,7 @@
 		if ($page.state.inbox && $page.state.inboxUserId !== $user?.id)
 			replaceState('', { ...$page.state, inbox: false, inboxUserId: undefined });
 		void refresh();
-		return onSocketRestored(changed);
+		return () => {}; // DeepAI: event-only inbox updates
 	});
 	onDestroy(() => {
 		alive = false;
@@ -99,5 +99,5 @@
 	});
 </script>
 
-<svelte:window on:focus={changed} />
+
 <Comments modal bind:view={comments} />

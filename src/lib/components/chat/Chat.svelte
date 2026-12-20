@@ -2620,7 +2620,9 @@
 		joinedChatId = '';
 		roomJoined = false;
 		syncChatRoom($socket, $chatId, $temporaryChat);
-		// Updates sent while disconnected were missed.
+		// DeepAI: reconnect must not refetch chat/runs in a loop; socket
+		// events carry updates. Only recover if a reply is pending.
+		if (!hasPendingAssistantLeaf()) return;
 		void refreshChat();
 		const id = $chatId;
 		const runs = await getRunIdsByChatId(getAccessToken(), id).catch(() => null);

@@ -1091,13 +1091,8 @@
 		}
 	});
 
-	onMount(() =>
-		onSocketRestored(() => {
-			initChannels();
-			initTeams();
-			refreshChatRows();
-		})
-	);
+	// DeepAI: load once on mount; updates arrive via socket events/mutations.
+	// Socket reconnect must not refetch sidebar lists (reconnect storm loop).
 
 	onMount(async () => {
 		try {

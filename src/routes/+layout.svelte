@@ -256,7 +256,7 @@
 			disconnectWarningShown = false;
 			disconnectReason = null;
 
-			const res = $WEBUI_VERSION ? null : await getVersion(getAccessToken());
+			const res = window.__deepaiVersionChecked ? null : (window.__deepaiVersionChecked = true, await getVersion(getAccessToken()));
 
 			const deploymentId = res?.deployment_id ?? null;
 			const version = res?.version ?? null;
