@@ -600,6 +600,12 @@
 					>
 				</UserSettingRow>
 
+				<div class="text-xs text-gray-500 dark:text-gray-400">
+					<a href="/docs/api-keys" target="_blank" rel="noopener" class="underline hover:text-gray-700 dark:hover:text-gray-200">
+						How to create &amp; use your API key — guide with examples
+					</a>
+				</div>
+
 				{#if showAPIKeys}
 					<div class="flex flex-col gap-2">
 						{#if canUseApiKeys({ user: $user, config: $config })}
