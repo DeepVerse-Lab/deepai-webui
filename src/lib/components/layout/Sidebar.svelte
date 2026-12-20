@@ -560,7 +560,9 @@
 			case 'pinned':
 				return $pinned.length > 0;
 			case 'models':
-				return $visiblePinnedModels.length > 0;
+				// DeepAI: Models section hidden from sidebar for all users (code kept, not deleted)
+				// return $visiblePinnedModels.length > 0;
+				return false;
 			case 'channels':
 				return (
 					$config?.features?.enable_channels &&
@@ -1957,7 +1959,8 @@
 											onTag={tagEventHandler}
 										/>
 									</SidebarSection>
-								{:else if sectionId === 'models'}
+								<!-- DeepAI: Models sidebar section commented out (kept, not deleted)
+{:else if sectionId === 'models'}
 									<SidebarSection
 										id="sidebar-models"
 										bind:open={showPinnedModels}
@@ -1969,7 +1972,8 @@
 										</svelte:fragment>
 										<PinnedModelList bind:selectedChatId {shiftKey} />
 									</SidebarSection>
-								{:else if sectionId === 'channels'}
+								-->
+							{:else if sectionId === 'channels'}
 									<SidebarSection
 										id="sidebar-channels"
 										bind:open={showChannels}
