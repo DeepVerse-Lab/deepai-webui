@@ -212,11 +212,12 @@
 	};
 
 	const setupSocket = async (enableWebsocket) => {
+		if (window.__deepaiSocketSetup) return; window.__deepaiSocketSetup = true;
 		const _socket = io(`${WEBUI_BASE_URL}` || undefined, {
 			autoConnect: false,
 			reconnection: true,
-			reconnectionDelay: 1000,
-			reconnectionDelayMax: 5000,
+			reconnectionDelay: 3000,
+			reconnectionDelayMax: 30000,
 			randomizationFactor: 0.5,
 			path: '/ws/socket.io',
 			transports: enableWebsocket ? ['websocket', 'polling'] : ['polling', 'websocket'],
@@ -325,7 +326,7 @@
 			if (reason === 'io server disconnect' && hasSession()) {
 				checkTokenExpiry().finally(() => {
 					// Reconnecting while signing out reloads the open page without access.
-					if (hasSession() && !isAuthRedirectInProgress) _socket.connect();
+					if (hasSession() && !isAuthRedirectInProgress) setTimeout(() => _socket.connect(), 5000);
 				});
 			}
 
