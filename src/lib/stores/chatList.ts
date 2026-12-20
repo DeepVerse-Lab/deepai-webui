@@ -106,6 +106,8 @@ let paginationReady = false;
 let requestGeneration = 0;
 export let allLoaded = false;
 let loadingNextPage = false;
+let refreshInFlight: Promise<ChatListResult> | null = null;
+let lastRefreshAt = 0;
 
 type RefreshChatListOptions = {
 	refreshPinned?: boolean;
@@ -118,6 +120,23 @@ type ChatListResult = {
 };
 
 export const refreshChatList = async (
+	token: string = '',
+	options: RefreshChatListOptions = {}
+): Promise<ChatListResult> => {
+	// DeepAI: coalesce bursts (socket reconnect / reactive re-init) into one
+	// request; sidebar updates arrive via socket.io events, not polling.
+	if (refreshInFlight) return refreshInFlight;
+	if (Date.now() - lastRefreshAt < 3000 && get(chatsStore) !== null) {
+		return { accepted: true, allLoaded };
+	}
+	refreshInFlight = doRefreshChatList(token, options).finally(() => {
+		refreshInFlight = null;
+		lastRefreshAt = Date.now();
+	});
+	return refreshInFlight;
+};
+
+const doRefreshChatList = async (
 	token: string = '',
 	options: RefreshChatListOptions = {}
 ): Promise<ChatListResult> => {

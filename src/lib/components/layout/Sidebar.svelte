@@ -720,7 +720,8 @@
 	$: canUseChannels =
 		$config?.features?.enable_channels &&
 		($user?.role === 'admin' || ($user?.permissions?.features?.channels ?? true));
-	$: if (canUseChannels) initChannels();
+	let channelsInitDone = false;
+	$: if (canUseChannels && !channelsInitDone) { channelsInitDone = true; initChannels(); }
 
 	const initChannels = async () => {
 		if (!canUseChannels) {
@@ -739,7 +740,8 @@
 	$: canUseTeams = $config?.features?.enable_teams ?? false;
 	$: canCreateTeams =
 		canUseTeams && ($user?.role === 'admin' || ($user?.permissions?.features?.teams ?? false));
-	$: if (canUseTeams) initTeams();
+	let teamsInitDone = false;
+	$: if (canUseTeams && !teamsInitDone) { teamsInitDone = true; initTeams(); }
 
 	const initTeams = async () => {
 		if (!canUseTeams) return;
