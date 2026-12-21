@@ -2,6 +2,7 @@ import asyncio
 import base64
 import copy
 import hashlib
+import ipaddress
 import html
 import inspect
 import json
@@ -1541,6 +1542,87 @@ def _deepai_needs_web_search(text: str | None) -> bool:
     return len(text.split()) >= 3
 
 
+# --- DeepAI location-aware search -------------------------------------------
+# The user's country/region is auto-detected from their IP (X-Real-IP set by
+# nginx) so prices/news/nearby answers match where they actually are, e.g.
+# a Bangladesh user gets exact BDT prices from Bangladeshi shops instead of
+# generic USD listings. Only country/region/city are kept, cached in memory;
+# the IP itself is never logged or stored.
+_DEEPAI_GEO_CACHE: dict = {}
+_DEEPAI_CURRENCY = {
+    'BD': ('BDT', '৳'), 'IN': ('INR', '₹'), 'PK': ('PKR', 'Rs'),
+    'US': ('USD', '$'), 'GB': ('GBP', '£'), 'AE': ('AED', 'د.إ'),
+    'SA': ('SAR', 'ر.س'), 'MY': ('MYR', 'RM'), 'SG': ('SGD', 'S$'),
+}
+_DEEPAI_PRICE_INTENT = re.compile(
+    r'\b(price|pricing|cost|dam|koto|kinte|buy|offer|discount)\b|(দাম|মূল্য|কত|কিনতে)',
+    re.IGNORECASE,
+)
+
+
+def _deepai_client_ip(request) -> str | None:
+    for header in ('x-real-ip', 'x-forwarded-for'):
+        value = request.headers.get(header)
+        if value:
+            ip = value.split(',')[0].strip()
+            try:
+                addr = ipaddress.ip_address(ip)
+            except ValueError:
+                continue
+            if addr.is_global:
+                return ip
+    return None
+
+
+async def _deepai_geo(request) -> dict | None:
+    ip = _deepai_client_ip(request)
+    if not ip:
+        return None
+    cached = _DEEPAI_GEO_CACHE.get(ip)
+    if cached and time.time() - cached[0] < 86400:
+        return cached[1]
+    geo = None
+    try:
+        import httpx
+
+        async with httpx.AsyncClient(timeout=3) as client:
+            resp = await client.get(f'https://ipwho.is/{ip}')
+            data = resp.json()
+        if data.get('success'):
+            geo = {
+                'country': data.get('country'),
+                'country_code': data.get('country_code'),
+                'region': data.get('region'),
+                'city': data.get('city'),
+            }
+    except Exception:
+        geo = None
+    _DEEPAI_GEO_CACHE[ip] = (time.time(), geo)
+    return geo
+
+
+def _deepai_localized_queries(user_message: str, geo: dict | None) -> list:
+    """Rewrite the raw question into location-aware search queries. Price
+    questions get an exact local-price query (country + currency + local
+    shop domains) so results carry real local prices, not foreign listings."""
+    text = (user_message or '').strip()[:300]
+    if not geo or not geo.get('country'):
+        return [text]
+    country = geo['country']
+    code = (geo.get('country_code') or '').upper()
+    currency, symbol = _DEEPAI_CURRENCY.get(code, ('', ''))
+    if _DEEPAI_PRICE_INTENT.search(text):
+        queries = [f'{text} price in {country} {currency}'.strip()]
+        if code == 'BD':
+            queries.append(f'{text} দাম বাংলাদেশ {symbol} site:.com.bd OR site:.bd')
+        elif code:
+            queries.append(f'{text} price {symbol} site:.{code.lower()}')
+        return queries
+    if country.lower() not in text.lower():
+        return [f'{text} {country}']
+    return [text]
+
+
 async def chat_web_search_handler(request: Request, form_data: dict, extra_params: dict, user):
     # DeepAI auto-search gate: skip non-current questions entirely.
     if not _deepai_needs_web_search(get_last_user_message(form_data['messages'])):
@@ -1564,7 +1646,19 @@ async def chat_web_search_handler(request: Request, form_data: dict, extra_param
     # DeepAI: search with the user's own words directly. Generating queries
     # with the CPU model first added a slow extra model call (and queue wait)
     # before every search; SearXNG handles natural-language queries well.
-    queries = [(user_message or '').strip()[:300]]
+    geo = await _deepai_geo(request)
+    queries = _deepai_localized_queries(user_message or '', geo)
+    if geo and geo.get('country'):
+        currency, symbol = _DEEPAI_CURRENCY.get((geo.get('country_code') or '').upper(), ('', ''))
+        place = ', '.join(x for x in (geo.get('city'), geo.get('region'), geo.get('country')) if x)
+        form_data['messages'] = add_or_update_system_message(
+            f"The user is located in {place} (auto-detected from their IP). "
+            f"Prefer information, shops, availability and news relevant to {geo['country']} "
+            f"and their area. For prices, quote the exact local price in {currency or 'the local currency'} "
+            f"({symbol}) from local sources in the search results, with the shop name and source link; "
+            'never convert or guess a price, and if no exact local price is in the results, say so plainly.',
+            form_data['messages'],
+        )
 
     # Check if generated queries are empty
     if len(queries) == 1 and queries[0].strip() == '':

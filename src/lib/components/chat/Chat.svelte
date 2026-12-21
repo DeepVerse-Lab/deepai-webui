@@ -2037,7 +2037,17 @@
 				mergeChatMessages(fresh.chat.history, baseline);
 				await drainStreamQueues(id, false);
 			} catch (error) {
-				if ($chatId === id && joinedChatId === id && !signal.aborted) {
+				// DeepAI: a transient refresh failure (socket flap, server busy)
+				// must never wipe the visible conversation or bounce the user
+				// home mid-reply. Only an initial load with nothing on screen
+				// treats a failed fetch as "chat gone".
+				if (
+					$chatId === id &&
+					joinedChatId === id &&
+					!signal.aborted &&
+					!generating &&
+					Object.keys(history.messages).length === 0
+				) {
 					clearPresence();
 					chat = null;
 					history = { messages: {}, currentId: null };
