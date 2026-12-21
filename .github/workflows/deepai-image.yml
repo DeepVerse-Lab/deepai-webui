@@ -1,0 +1,71 @@
+# DeepAI: build the slim Open WebUI image from this fork and publish it to
+# ghcr.io/deepverse-lab/deepai-webui, for the DeepAI server (deep_ai repo).
+# Only amd64 + slim, because that is what the server runs.
+name: DeepAI image (slim, amd64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    tags:
+      - deepai-v*
+
+concurrency:
+  group: deepai-image-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  build:
+    if: github.repository == 'DeepVerse-Lab/deepai-webui'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Prepare environment
+        run: echo "FULL_IMAGE_NAME=${REGISTRY}/${GITHUB_REPOSITORY,,}" >> "${GITHUB_ENV}"
+
+      - name: Checkout repository
+        uses: actions/checkout@v5.1.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3.12.0
+
+      - name: Log in to the Container registry
+        uses: docker/login-action@v3.7.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5.10.0
+        with:
+          images: ${{ env.FULL_IMAGE_NAME }}
+          tags: |
+            type=raw,value=slim,enable=${{ github.ref == 'refs/heads/main' }}
+            type=sha,prefix=git-,suffix=-slim
+            type=ref,event=tag,suffix=-slim
+          flavor: |
+            latest=false
+
+      - name: Build and push
+        uses: docker/build-push-action@v5.4.0
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          build-args: |
+            BUILD_HASH=${{ github.sha }}
+            BUILD_CHANNEL=main
+            NODE_OPTIONS=--max-old-space-size=12288
+            USE_SLIM=true
