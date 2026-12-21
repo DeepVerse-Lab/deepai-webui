@@ -1481,7 +1481,38 @@ async def chat_completion_tools_handler(
     return body, {'sources': sources}
 
 
+_DEEPAI_WEB_SEARCH_TRIGGERS = re.compile(
+    r'('
+    # English: current / time-sensitive information
+    r'\b(latest|recent|today|tonight|now|current|currently|news|headline|price|pricing|cost|'
+    r'product|buy|available|availability|stock|weather|forecast|score|exchange rate|dollar|'
+    r'gold price|release|released|version|update|updated|launched|election|schedule|ticket|'
+    r'offer|discount|prime minister|president|minister|ceo|search|google|web)\b'
+    r'|\b20(2[5-9]|[3-9][0-9])\b'
+    # Roman Bangla / Banglish
+    r'|\b(ajker|ajke|ekhon|sorbo ?sesh|sesh khobor|notun|dam|koto dam|dam koto|khabar|khobor|'
+    r'abhawa|dollar|sona dam|bazar|kinte|pawa jabe|khuje|search koro)\b'
+    # Bangla script
+    r'|(আজ|এখন|সর্বশেষ|খবর|নিউজ|দাম|মূল্য|প্রোডাক্ট|পণ্য|আবহাওয়া|স্কোর|ডলার|বাজার|কিনতে|খুঁজে|সার্চ)'
+    r')',
+    re.IGNORECASE,
+)
+
+
+def _deepai_needs_web_search(text: str | None) -> bool:
+    """DeepAI: web search is on by default, but only actually search for
+    current/time-sensitive questions so greetings, code and general chat
+    stay fast on the CPU server."""
+    if not text:
+        return False
+    return bool(_DEEPAI_WEB_SEARCH_TRIGGERS.search(text))
+
+
 async def chat_web_search_handler(request: Request, form_data: dict, extra_params: dict, user):
+    # DeepAI auto-search gate: skip non-current questions entirely.
+    if not _deepai_needs_web_search(get_last_user_message(form_data['messages'])):
+        return form_data
+
     event_emitter = extra_params['__event_emitter__']
     await event_emitter(
         {
@@ -1497,53 +1528,10 @@ async def chat_web_search_handler(request: Request, form_data: dict, extra_param
     messages = form_data['messages']
     user_message = get_last_user_message(messages)
 
-    queries = []
-    try:
-        res = await generate_queries(
-            request,
-            {
-                'model': form_data['model'],
-                'messages': messages,
-                'prompt': user_message,
-                'type': 'web_search',
-                'chat_id': extra_params.get('__chat_id__'),
-            },
-            user,
-        )
-
-        # generate_queries returns a JSONResponse on error (e.g. model not
-        # found, chat completion failure).  Extract the error detail and
-        # re-raise so the outer except block falls back to using the raw
-        # user message as the search query.
-        if isinstance(res, JSONResponse):
-            try:
-                error_body = JSONCodec.loads(res.body)
-                detail = error_body.get('detail', 'Query generation failed')
-            except Exception:
-                detail = 'Query generation failed'
-            raise Exception(detail)
-
-        response = res['choices'][0]['message']['content']
-
-        try:
-            bracket_start = response.rfind('{')
-            bracket_end = response.rfind('}') + 1
-
-            if bracket_start == -1 or bracket_end == -1:
-                raise Exception('No JSON object found in the response')
-
-            response = response[bracket_start:bracket_end]
-            queries = JSONCodec.loads(response)
-            queries = queries.get('queries', [])
-        except Exception as e:
-            queries = [response]
-
-        if ENABLE_QUERIES_CACHE:
-            request.state.cached_queries = queries
-
-    except Exception as e:
-        log.exception(e)
-        queries = [user_message or '']
+    # DeepAI: search with the user's own words directly. Generating queries
+    # with the CPU model first added a slow extra model call (and queue wait)
+    # before every search; SearXNG handles natural-language queries well.
+    queries = [(user_message or '').strip()[:300]]
 
     # Check if generated queries are empty
     if len(queries) == 1 and queries[0].strip() == '':
