@@ -1483,29 +1483,62 @@ async def chat_completion_tools_handler(
 
 _DEEPAI_WEB_SEARCH_TRIGGERS = re.compile(
     r'('
-    # English: current / time-sensitive information
+    # English: current / time-sensitive information, products and models.
+    # A bare product/model name (e.g. "ZKTeco SenseFace 3 WiFi") must search
+    # too: the model's own knowledge is old and it must never answer a
+    # product question from memory or plead a knowledge cutoff.
     r'\b(latest|recent|today|tonight|now|current|currently|news|headline|price|pricing|cost|'
-    r'product|buy|available|availability|stock|weather|forecast|score|exchange rate|dollar|'
+    r'product|model|specs?|specification|features?|review|compare|comparison|vs|device|'
+    r'buy|available|availability|stock|weather|forecast|score|exchange rate|dollar|'
     r'gold price|release|released|version|update|updated|launched|election|schedule|ticket|'
-    r'offer|discount|prime minister|president|minister|ceo|search|google|web)\b'
+    r'offer|discount|prime minister|president|minister|ceo|search|google|web|wifi|wi-fi|'
+    r'camera|phone|laptop|router|attendance|fingerprint|biometric)\b'
     r'|\b20(2[5-9]|[3-9][0-9])\b'
     # Roman Bangla / Banglish
     r'|\b(ajker|ajke|ekhon|sorbo ?sesh|sesh khobor|notun|dam|koto dam|dam koto|khabar|khobor|'
-    r'abhawa|dollar|sona dam|bazar|kinte|pawa jabe|khuje|search koro)\b'
+    r'abhawa|dollar|sona dam|bazar|kinte|pawa jabe|khuje|search koro|model|product|'
+    r'feature|dam kemon|kemon hobe|details|jante chai|bolo|janau|janaw)\b'
     # Bangla script
-    r'|(আজ|এখন|সর্বশেষ|খবর|নিউজ|দাম|মূল্য|প্রোডাক্ট|পণ্য|আবহাওয়া|স্কোর|ডলার|বাজার|কিনতে|খুঁজে|সার্চ)'
+    r'|(আজ|এখন|সর্বশেষ|খবর|নিউজ|দাম|মূল্য|প্রোডাক্ট|পণ্য|মডেল|ফিচার|আবহাওয়া|স্কোর|ডলার|বাজার|কিনতে|খুঁজে|সার্চ|জানতে|বলো)'
     r')',
+    re.IGNORECASE,
+)
+
+# DeepAI: search is the default for any factual question, on any topic, so
+# answers carry the latest worldwide information. Only these clearly
+# non-factual requests skip search, to stay fast on the CPU server:
+# greetings/small talk, writing or fixing code, maths, creative writing,
+# and transforming text the user supplied.
+_DEEPAI_NO_SEARCH = re.compile(
+    r'^\s*(hi+|hello+|hey+|hlw|assalamu alaikum|salam|হাই|হ্যালো|আসসালামু আলাইকুম|'
+    r'thanks?|thank you|dhonnobad|ধন্যবাদ|ok(ay)?|bye|good (morning|night|evening)|'
+    r'valo acho|kemon acho|কেমন আছো|ভালো আছো)[\s!.?]*$'
+    r'|```'
+    r'|\b(write|fix|debug|refactor|create|make|generate|build)\b[^.]{0,40}\b(code|function|script|program|app|website|component|api|query|regex)\b'
+    r'|\b(code|function|bug|error|exception|stack ?trace)\b[^.]{0,30}\b(fix|solve|debug|koro|dao|likho)\b'
+    r'|\b(calculate|hisab|যোগ|বিয়োগ|গুণ|ভাগ)\b|^\s*[\d\s+\-*/().=%]+\s*$'
+    r'|\b(write|likho|লেখো|বানাও)\b[^.]{0,30}\b(poem|story|song|caption|essay|letter|email|কবিতা|গল্প|গান)\b'
+    r'|\b(translate|onubad|অনুবাদ|rewrite|summarise|summarize|short koro)\b',
     re.IGNORECASE,
 )
 
 
 def _deepai_needs_web_search(text: str | None) -> bool:
-    """DeepAI: web search is on by default, but only actually search for
-    current/time-sensitive questions so greetings, code and general chat
-    stay fast on the CPU server."""
+    """DeepAI: latest information on any topic must come from live web
+    search, never from the model's old memory. Search by default for every
+    substantive question (products, models, news, prices, facts); skip only
+    greetings, code, maths, creative writing and text transforms."""
     if not text:
         return False
-    return bool(_DEEPAI_WEB_SEARCH_TRIGGERS.search(text))
+    text = text.strip()
+    if not text:
+        return False
+    if _DEEPAI_WEB_SEARCH_TRIGGERS.search(text):
+        return True
+    if _DEEPAI_NO_SEARCH.search(text):
+        return False
+    # Any other real question (3+ words) searches; tiny fragments don't.
+    return len(text.split()) >= 3
 
 
 async def chat_web_search_handler(request: Request, form_data: dict, extra_params: dict, user):
