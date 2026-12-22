@@ -1,6 +1,7 @@
 # DeepAI: build the slim Open WebUI image from this fork and publish it to
 # ghcr.io/deepverse-lab/deepai-webui, for the DeepAI server (deep_ai repo).
 # Only amd64 + slim, because that is what the server runs.
+# main -> :slim, deepai/* branches -> :<branch>-slim (for testing), always :git-<sha>-slim.
 name: DeepAI image (slim, amd64)
 
 on:
@@ -8,6 +9,7 @@ on:
   push:
     branches:
       - main
+      - deepai/**
     tags:
       - deepai-v*
 
@@ -49,6 +51,7 @@ jobs:
           images: ${{ env.FULL_IMAGE_NAME }}
           tags: |
             type=raw,value=slim,enable=${{ github.ref == 'refs/heads/main' }}
+            type=ref,event=branch,suffix=-slim,enable=${{ github.ref != 'refs/heads/main' }}
             type=sha,prefix=git-,suffix=-slim
             type=ref,event=tag,suffix=-slim
           flavor: |
