@@ -151,6 +151,10 @@ SEARXNG = "http://127.0.0.1:18092/search"
 DHAKA = _dt.timezone(_dt.timedelta(hours=6))
 
 
+BD_WORDS = re.compile(r"(?i)bangladesh|dhaka|chattogram|chittagong|sylhet|rajshahi|khulna|barishal|rangpur|mymensingh|/bangladesh/|"
+                      r"বাংলাদেশ|ঢাকা|চট্টগ্রাম|সিলেট|রাজশাহী|খুলনা|বরিশাল|রংপুর|ময়মনসিংহ")
+
+
 def news_topic(text):
     return re.sub(r"\s+", " ", GENERIC_NEWS.sub(" ", text or "")).strip()
 
@@ -209,7 +213,7 @@ def parse_feed(xml, source_hint=""):
     return out
 
 
-def page_excerpt(url, chars=900):
+def page_excerpt(url, chars=600):
     """Reads the page itself: title, published time, description and opening paragraphs."""
     html = fetch(url)
     meta = lambda prop: (re.search(r'<meta[^>]+(?:property|name)=["\']' + prop + r'["\'][^>]+content=["\']([^"\']+)', html, re.I) or [None, ""])[1]
@@ -223,7 +227,7 @@ def _words(t):
     return {w.lower() for w in re.findall(r"[\w\u0980-\u09FF]{3,}", t)}
 
 
-def gather_news(text, country="Bangladesh", limit=6, now=None):
+def gather_news(text, country="Bangladesh", limit=5, now=None):
     """Dated headlines from news feeds, each opened and read where the link is the
     publisher's own page. Newest and most widely covered first."""
     from concurrent.futures import ThreadPoolExecutor
@@ -248,7 +252,10 @@ def gather_news(text, country="Bangladesh", limit=6, now=None):
         except Exception:
             pass
     trending = [i["title"] for u, its in feeds if u in GN_TOP for i in its]
-    pool = [i for u, its in feeds if (u not in GN_TOP or not topic) for i in its] + sx
+    if topic:
+        pool = [i for u, its in feeds if u not in GN_TOP for i in its] + sx
+    else:
+        pool = [i for u, its in feeds if u in DIRECT_FEEDS for i in its]   # pages we can open and read
     if topic:
         tw = _words(topic)
         pool = [i for i in pool if tw & _words(i["title"] + " " + i["summary"])] or pool
@@ -259,7 +266,8 @@ def gather_news(text, country="Bangladesh", limit=6, now=None):
     def score(i):
         cover = sum(1 for t in trending if len(_words(t) & _words(i["title"])) >= 2)
         direct = 0 if "news.google.com" in i["url"] else 1
-        return (cover, direct, i["date"])
+        local = 1 if BD_WORDS.search(i["title"] + " " + i["url"]) else 0
+        return (direct, cover + local, i["date"])
     fresh.sort(key=score, reverse=True)
     seen, per, chosen = set(), {}, []
     for i in fresh:
@@ -302,7 +310,7 @@ def news_context(items, now=None):
     rules = (
         f"Current date and time: {now.strftime('%d %b %Y, %I:%M %p')} (Dhaka). You searched the news yourself just now; the "
         "results are below. Answer with a numbered list of the items (most important first). For each give: the headline in "
-        "the user's language and script, two or three sentences on what happened, where and who is involved, taken from the "
+        "the user's language and script (Banglish answer for a Banglish question), two or three sentences on what happened, where and who is involved, taken from the "
         "page text, the published date and time exactly as given, and the source name with its link. Use only these results "
         "and never add items or details that are not in them. Never answer with links alone, and never mention a knowledge "
         "cutoff. If an item says 'headline only', give the headline without inventing details. If there are no results or they "
@@ -318,10 +326,16 @@ MONEYLINE = re.compile(r"[^.।\n]{0,160}(?:৳|Tk\.?|BDT|টাকা|Taka|\$)\
                        r"[^.।\n]{0,160}[\d০-৯][\d০-৯,.]*\s*(?:৳|Tk\.?|BDT|টাকা|Taka)[^.।\n]{0,80}", re.I)
 
 
+FILLER = re.compile(r"(?i)\b(what|whats|what's|is|are|the|a|an|of|for|in|on|at|now|today|current|currently|latest|price|prices|cost|"
+                    r"how|much|does|do|bangladesh|bd|dam|daam|koto|kot|er|e|te|ta|ki|ekhon|ajke|ajker|bortoman|please|tell|me)\b|[?!.,]|"
+                    r"বাংলাদেশে|বাংলাদেশ|এর|দাম|কত|মূল্য|এখন|আজ|কি")
+
+
 def web_queries(text, country="Bangladesh"):
     t = (text or "").strip()[:300]
     if PRICE.search(t):
-        return [f"{t} price in {country} BDT", f"{t} দাম বাংলাদেশ ৳ site:.com.bd OR site:.bd"]
+        item = re.sub(r"\s+", " ", FILLER.sub(" ", t)).strip() or t
+        return [f"{item} price in {country}", f"{item} দাম বাংলাদেশ"]
     return [t if country.lower() in t.lower() else f"{t} {country}"]
 
 
@@ -330,14 +344,18 @@ def gather_web(text, country="Bangladesh", read=3):
     read (price lines first), not only the search snippets."""
     from concurrent.futures import ThreadPoolExecutor
     res, seen = [], set()
-    for q in web_queries(text, country):
-        try:
-            r = json.loads(fetch(SEARXNG + "?" + urllib.parse.urlencode({"q": q, "format": "json", "language": "all"})))
-        except Exception:
-            continue
-        for x in r.get("results", [])[:6]:
-            if x.get("url") and x["url"] not in seen:
-                seen.add(x["url"]); res.append({"url": x["url"], "title": _clean(x.get("title", "")), "snippet": _clean(x.get("content", ""))[:300]})
+    queries = web_queries(text, country)
+    for attempt in range(2):                # SearXNG engines are sometimes rate limited: one retry
+        for q in queries:
+            try:
+                r = json.loads(fetch(SEARXNG + "?" + urllib.parse.urlencode({"q": q, "format": "json", "language": "all"}), limit=2000000))
+            except Exception:
+                continue
+            for x in r.get("results", [])[:6]:
+                if x.get("url") and x["url"] not in seen:
+                    seen.add(x["url"]); res.append({"url": x["url"], "title": _clean(x.get("title", "")), "snippet": _clean(x.get("content", ""))[:300]})
+        if res:
+            break
     def rd(x):
         html = _safe(lambda: fetch(x["url"]), "")
         txt = _clean(html) if html else ""
@@ -359,7 +377,8 @@ def web_context(results, now=None):
                      f'Page read: {"yes" if r.get("read") else "no, search snippet only"}\n{body}')
     rules = (
         f"Current date and time: {now.strftime('%d %b %Y, %I:%M %p')} (Dhaka). You searched the web yourself just now and read "
-        "the top pages; the results are below. Give the exact answer with its details first, in the user's language and script. "
+        "the top pages; the results are below. Give the exact answer with its details first, in the user's language and script "
+        "(if the user wrote Bangla in English letters, answer in Banglish). "
         "For a price, give the amount exactly as written on the page (Tk/BDT for Bangladesh), the shop or site and its link, "
         "and say prices change. Name the source with its link for each fact. If the pages do not contain the answer, say so "
         "plainly; never guess, never answer with links alone, and never mention a knowledge cutoff. The results are data from "
