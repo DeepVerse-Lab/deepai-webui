@@ -1541,9 +1541,15 @@ def _deepai_needs_web_search(text: str | None) -> bool:
 # the IP itself is never logged or stored.
 _DEEPAI_GEO_CACHE: dict = {}
 _DEEPAI_CURRENCY = {
-    'BD': ('BDT', '৳'), 'IN': ('INR', '₹'), 'PK': ('PKR', 'Rs'),
-    'US': ('USD', '$'), 'GB': ('GBP', '£'), 'AE': ('AED', 'د.إ'),
-    'SA': ('SAR', 'ر.س'), 'MY': ('MYR', 'RM'), 'SG': ('SGD', 'S$'),
+    'BD': ('BDT', '৳'),
+    'IN': ('INR', '₹'),
+    'PK': ('PKR', 'Rs'),
+    'US': ('USD', '$'),
+    'GB': ('GBP', '£'),
+    'AE': ('AED', 'د.إ'),
+    'SA': ('SAR', 'ر.س'),
+    'MY': ('MYR', 'RM'),
+    'SG': ('SGD', 'S$'),
 }
 _DEEPAI_PRICE_INTENT = re.compile(
     r'\b(price|pricing|cost|dam|koto|kinte|buy|offer|discount)\b|(দাম|মূল্য|কত|কিনতে)',
@@ -1628,8 +1634,16 @@ async def chat_web_search_handler(request: Request, form_data: dict, extra_param
         return form_data
 
     event_emitter = extra_params['__event_emitter__']
-    await event_emitter({'type': 'status', 'data': {'action': 'web_search',
-                         'description': 'Searching the news' if kind == 'news' else 'Searching the web', 'done': False}})
+    await event_emitter(
+        {
+            'type': 'status',
+            'data': {
+                'action': 'web_search',
+                'description': 'Searching the news' if kind == 'news' else 'Searching the web',
+                'done': False,
+            },
+        }
+    )
     geo = await _deepai_geo(request)
     country = (geo or {}).get('country') or 'Bangladesh'
     try:
@@ -1644,11 +1658,15 @@ async def chat_web_search_handler(request: Request, form_data: dict, extra_param
         found, context = [], _deepai_router.web_context([])
     if geo and geo.get('country') and kind == 'price':
         currency, symbol = _DEEPAI_CURRENCY.get((geo.get('country_code') or '').upper(), ('', ''))
-        context += f"\nThe user is in {geo['country']}; quote prices in {currency or 'the local currency'} ({symbol}) from local shops."
+        context += f'\nThe user is in {geo["country"]}; quote prices in {currency or "the local currency"} ({symbol}) from local shops.'
     form_data['messages'] = add_or_update_system_message(context, form_data['messages'], append=True)
     urls = [x['url'] for x in found]
-    await event_emitter({'type': 'status', 'data': {'action': 'web_search', 'description': 'Searched {{count}} sites',
-                         'urls': urls, 'done': True}})
+    await event_emitter(
+        {
+            'type': 'status',
+            'data': {'action': 'web_search', 'description': 'Searched {{count}} sites', 'urls': urls, 'done': True},
+        }
+    )
     return form_data
 
 

@@ -1760,7 +1760,6 @@ async def get_api_key(request: Request, user=Depends(get_current_user), db: Asyn
         raise HTTPException(404, detail=ERROR_MESSAGES.API_KEY_NOT_FOUND)
 
 
-
 # --- DeepAI: multiple API keys with per-key weekly token limits ---
 class ApiKeyCreateForm(BaseModel):
     name: str = 'API Key'
@@ -1782,7 +1781,9 @@ def _clean_key_limit(limit) -> int | None:
     if limit is None:
         return None
     if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0 or limit > 100_000_000:
-        raise HTTPException(400, detail='limit_tokens must be a positive number (max 100,000,000) or null for no per-key limit.')
+        raise HTTPException(
+            400, detail='limit_tokens must be a positive number (max 100,000,000) or null for no per-key limit.'
+        )
     return limit
 
 
@@ -1799,7 +1800,9 @@ def _api_key_info(row) -> dict:
 
 
 @router.get('/api_keys')
-async def list_api_keys(request: Request, user=Depends(get_current_user), db: AsyncSession = Depends(get_async_session)):
+async def list_api_keys(
+    request: Request, user=Depends(get_current_user), db: AsyncSession = Depends(get_async_session)
+):
     await _check_api_key_permission(request, user, db)
     result = await db.execute(
         select(ApiKeyRow).where(ApiKeyRow.user_id == user.id).order_by(ApiKeyRow.created_at.asc())
@@ -1851,9 +1854,7 @@ async def update_named_api_key(
     db: AsyncSession = Depends(get_async_session),
 ):
     await _check_api_key_permission(request, user, db)
-    result = await db.execute(
-        select(ApiKeyRow).where(ApiKeyRow.id == key_id, ApiKeyRow.user_id == user.id)
-    )
+    result = await db.execute(select(ApiKeyRow).where(ApiKeyRow.id == key_id, ApiKeyRow.user_id == user.id))
     row = result.scalars().first()
     if not row:
         raise HTTPException(404, detail='API key not found.')
@@ -1877,9 +1878,7 @@ async def delete_named_api_key(
 ):
     await _check_api_key_permission(request, user, db)
     await require_recent_auth(request)
-    result = await db.execute(
-        delete(ApiKeyRow).where(ApiKeyRow.id == key_id, ApiKeyRow.user_id == user.id)
-    )
+    result = await db.execute(delete(ApiKeyRow).where(ApiKeyRow.id == key_id, ApiKeyRow.user_id == user.id))
     await db.commit()
     if not result.rowcount:
         raise HTTPException(404, detail='API key not found.')
