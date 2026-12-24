@@ -1482,6 +1482,8 @@ async def chat_completion_tools_handler(
     return body, {'sources': sources}
 
 
+from open_webui.utils import deepai_search_router as _deepai_router
+
 _DEEPAI_WEB_SEARCH_TRIGGERS = re.compile(
     r'('
     # English: current / time-sensitive information, products and models.
@@ -1525,21 +1527,10 @@ _DEEPAI_NO_SEARCH = re.compile(
 
 
 def _deepai_needs_web_search(text: str | None) -> bool:
-    """DeepAI: latest information on any topic must come from live web
-    search, never from the model's old memory. Search by default for every
-    substantive question (products, models, news, prices, facts); skip only
-    greetings, code, maths, creative writing and text transforms."""
-    if not text:
-        return False
-    text = text.strip()
-    if not text:
-        return False
-    if _DEEPAI_WEB_SEARCH_TRIGGERS.search(text):
-        return True
-    if _DEEPAI_NO_SEARCH.search(text):
-        return False
-    # Any other real question (3+ words) searches; tiny fragments don't.
-    return len(text.split()) >= 3
+    """DeepAI: search only for news, prices and other current facts. Casual
+    talk ("ki kortecho?") and non-factual requests never search. The rules
+    live in utils/deepai_search_router.py, shared with the eval in deep_ai."""
+    return _deepai_router.needs_search(text or '')
 
 
 # --- DeepAI location-aware search -------------------------------------------
@@ -1550,9 +1541,15 @@ def _deepai_needs_web_search(text: str | None) -> bool:
 # the IP itself is never logged or stored.
 _DEEPAI_GEO_CACHE: dict = {}
 _DEEPAI_CURRENCY = {
-    'BD': ('BDT', '৳'), 'IN': ('INR', '₹'), 'PK': ('PKR', 'Rs'),
-    'US': ('USD', '$'), 'GB': ('GBP', '£'), 'AE': ('AED', 'د.إ'),
-    'SA': ('SAR', 'ر.س'), 'MY': ('MYR', 'RM'), 'SG': ('SGD', 'S$'),
+    'BD': ('BDT', '৳'),
+    'IN': ('INR', '₹'),
+    'PK': ('PKR', 'Rs'),
+    'US': ('USD', '$'),
+    'GB': ('GBP', '£'),
+    'AE': ('AED', 'د.إ'),
+    'SA': ('SAR', 'ر.س'),
+    'MY': ('MYR', 'RM'),
+    'SG': ('SGD', 'S$'),
 }
 _DEEPAI_PRICE_INTENT = re.compile(
     r'\b(price|pricing|cost|dam|koto|kinte|buy|offer|discount)\b|(দাম|মূল্য|কত|কিনতে)',
@@ -1624,8 +1621,16 @@ def _deepai_localized_queries(user_message: str, geo: dict | None) -> list:
 
 
 async def chat_web_search_handler(request: Request, form_data: dict, extra_params: dict, user):
-    # DeepAI auto-search gate: skip non-current questions entirely.
-    if not _deepai_needs_web_search(get_last_user_message(form_data['messages'])):
+    """DeepAI: DeepAI decides itself whether a message needs the web. Clear cases
+    use fast rules; unclear ones get a one-word SEARCH/CHAT call to the model.
+    When it searches, it reads the publisher pages (news from fresh feeds, prices
+    and facts from the top results) and the answer must give the details with
+    date and source, never links alone. Rules: utils/deepai_search_router.py."""
+    last = get_last_user_message(form_data['messages']) or ''
+    base = os.environ.get('OPENAI_API_BASE_URL')
+    ask = _deepai_router.make_ask(base, os.environ.get('OPENAI_API_KEY', ''), 'deepai') if base else None
+    kind, how = await asyncio.to_thread(_deepai_router.decide, last, ask)
+    if kind not in ('news', 'price', 'current'):
         return form_data
 
     event_emitter = extra_params['__event_emitter__']
@@ -1634,138 +1639,34 @@ async def chat_web_search_handler(request: Request, form_data: dict, extra_param
             'type': 'status',
             'data': {
                 'action': 'web_search',
-                'description': 'Searching the web',
+                'description': 'Searching the news' if kind == 'news' else 'Searching the web',
                 'done': False,
             },
         }
     )
-
-    messages = form_data['messages']
-    user_message = get_last_user_message(messages)
-
-    # DeepAI: search with the user's own words directly. Generating queries
-    # with the CPU model first added a slow extra model call (and queue wait)
-    # before every search; SearXNG handles natural-language queries well.
     geo = await _deepai_geo(request)
-    queries = _deepai_localized_queries(user_message or '', geo)
-    if geo and geo.get('country'):
+    country = (geo or {}).get('country') or 'Bangladesh'
+    try:
+        if kind == 'news':
+            found = await asyncio.to_thread(_deepai_router.gather_news, last, country)
+            context = _deepai_router.news_context(found)
+        else:
+            found = await asyncio.to_thread(_deepai_router.gather_web, last, country)
+            context = _deepai_router.web_context(found)
+    except Exception as e:
+        log.exception(e)
+        found, context = [], _deepai_router.web_context([])
+    if geo and geo.get('country') and kind == 'price':
         currency, symbol = _DEEPAI_CURRENCY.get((geo.get('country_code') or '').upper(), ('', ''))
-        place = ', '.join(x for x in (geo.get('city'), geo.get('region'), geo.get('country')) if x)
-        form_data['messages'] = add_or_update_system_message(
-            f"The user is located in {place} (auto-detected from their IP). "
-            f"Prefer information, shops, availability and news relevant to {geo['country']} "
-            f"and their area. For prices, quote the exact local price in {currency or 'the local currency'} "
-            f"({symbol}) from local sources in the search results, with the shop name and source link; "
-            'never convert or guess a price, and if no exact local price is in the results, say so plainly.',
-            form_data['messages'],
-        )
-
-    # Check if generated queries are empty
-    if len(queries) == 1 and queries[0].strip() == '':
-        queries = [user_message or '']
-
-    # Check if queries are not found
-    if len(queries) == 0:
-        await event_emitter(
-            {
-                'type': 'status',
-                'data': {
-                    'action': 'web_search',
-                    'description': 'No search query generated',
-                    'done': True,
-                },
-            }
-        )
-        return form_data
-
+        context += f'\nThe user is in {geo["country"]}; quote prices in {currency or "the local currency"} ({symbol}) from local shops.'
+    form_data['messages'] = add_or_update_system_message(context, form_data['messages'], append=True)
+    urls = [x['url'] for x in found]
     await event_emitter(
         {
             'type': 'status',
-            'data': {
-                'action': 'web_search_queries_generated',
-                'queries': queries,
-                'done': False,
-            },
+            'data': {'action': 'web_search', 'description': 'Searched {{count}} sites', 'urls': urls, 'done': True},
         }
     )
-
-    try:
-        results = await process_web_search(
-            request,
-            SearchForm(queries=queries),
-            user=user,
-        )
-
-        if results:
-            files = form_data.get('files', [])
-
-            if results.get('collection_names'):
-                for col_idx, collection_name in enumerate(results.get('collection_names')):
-                    files.append(
-                        {
-                            'collection_name': collection_name,
-                            'name': ', '.join(queries),
-                            'type': 'web_search',
-                            'urls': results['filenames'],
-                            'queries': queries,
-                        }
-                    )
-            elif results.get('docs'):
-                # Invoked when bypass embedding and retrieval is set to True
-                docs = results['docs']
-                files.append(
-                    {
-                        'docs': docs,
-                        'name': ', '.join(queries),
-                        'type': 'web_search',
-                        'urls': results['filenames'],
-                        'queries': queries,
-                    }
-                )
-
-            form_data['files'] = files
-
-            await event_emitter(
-                {
-                    'type': 'status',
-                    'data': {
-                        'action': 'web_search',
-                        'description': 'Searched {{count}} sites',
-                        'urls': results['filenames'],
-                        'items': results.get('items', []),
-                        'done': True,
-                    },
-                }
-            )
-        else:
-            await event_emitter(
-                {
-                    'type': 'status',
-                    'data': {
-                        'action': 'web_search',
-                        'description': 'No search results found',
-                        'done': True,
-                        'error': True,
-                    },
-                }
-            )
-
-    except Exception as e:
-        log.exception(e)
-        detail = e.detail if isinstance(e, HTTPException) else None
-        await event_emitter(
-            {
-                'type': 'status',
-                'data': {
-                    'action': 'web_search',
-                    'description': (str(detail) if detail else 'An error occurred while searching the web'),
-                    'queries': queries,
-                    'done': True,
-                    'error': True,
-                },
-            }
-        )
-
     return form_data
 
 
