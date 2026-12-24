@@ -440,7 +440,8 @@ def answer_language(text):
         return 'Bangla, in Bangla script'
     if len(BANGLISH.findall(t)) >= max(1, len(t.split()) // 4):
         return 'Banglish: Bangla words written in English letters. Do not use Bangla script, also not for headlines'
-    return 'the language of the question'
+    letters = re.findall(r'[^\W\d_]', t)
+    return 'English' if letters and all(ch.isascii() for ch in letters) else 'the language of the question'
 
 
 def _link(url):
@@ -523,7 +524,17 @@ def web_queries(text, country='Bangladesh'):
 
 # The search service's own choice first. When those engines turn the server away for a while,
 # it asks others instead, one at a time.
-SEARCH_ENGINES = ('', 'bing', 'yahoo')
+SEARCH_ENGINES = ('', 'yahoo', 'bing')
+
+
+def _tokens(item):
+    return [w for w in re.findall(r'[a-z0-9\u0980-\u09FF]+', (item or '').lower()) if len(w) > 1 or w.isdigit()]
+
+
+def _match(words, text):
+    """Share of the product's words that a text has, as whole words ("17" is not in "2017")."""
+    have = set(_tokens(text))
+    return sum(w in have for w in words) / len(words) if words else 1.0
 
 
 def gather_web(text, country='Bangladesh', read=3):
@@ -537,6 +548,8 @@ def _gather_web(text, country='Bangladesh', read=3):
 
     res, seen = [], set()
     queries = web_queries(text, country)
+    price = bool(PRICE.search(text or ''))
+    words = _tokens(FILLER.sub(' ', (text or '')[:300])) if price else []
     for engines in SEARCH_ENGINES:
         for q in queries:
             if len(res) >= 4:  # enough: a second question would only tire the search engines
@@ -546,9 +559,11 @@ def _gather_web(text, country='Bangladesh', read=3):
                 r = json.loads(fetch(SEARXNG + '?' + urllib.parse.urlencode(params), limit=2000000))
             except Exception:
                 continue
-            for x in r.get('results', [])[:6]:
-                if PRICE.search(text or '') and re.search(r'//(?:www\.)?bikroy\.com/', x.get('url') or ''):
-                    continue  # second-hand adds: "from Tk 6,500" is no price for the product
+            for x in r.get('results', [])[: 10 if price else 6]:
+                if price and re.search(r'//(?:www\.)?bikroy\.com/', x.get('url') or ''):
+                    continue  # second-hand ads: "from Tk 6,500" is no price for the product
+                if price and _match(words, f'{x.get("title")} {x.get("content")} {x.get("url")}') < 0.6:
+                    continue  # some engines fill up with pages about something else
                 if x.get('url') and x['url'] not in seen:
                     seen.add(x['url'])
                     res.append(
@@ -560,16 +575,23 @@ def _gather_web(text, country='Bangladesh', read=3):
                     )
         if res:
             break
+    if price:  # local shops that name the product in the title are read first
+        local = lambda x: (
+            country.lower() in (x['title'] + x['snippet']).lower()
+            or (country == 'Bangladesh' and re.search(r'//[^/]*bd|দাম', x['url'] + x['title']))
+        )
+        res.sort(key=lambda x: (bool(local(x)), _match(words, x['title'])), reverse=True)
 
     def rd(x):
         html = _safe(lambda: fetch(x['url']), '')
         txt = _clean(html) if html else ''
         prices = []
-        if PRICE.search(text or ''):
+        if price:
             for m in MONEYLINE.finditer(txt):
                 line = m.group(0).strip()
                 if not BANNER.search(line) and line not in prices:
                     prices.append(line)
+            prices.sort(key=lambda p: _match(words, p), reverse=True)  # lines that name the product first
         x['read'] = bool(txt)
         x['page_text'] = ' … '.join(prices[:4]) if prices else txt[:700]
         return x
