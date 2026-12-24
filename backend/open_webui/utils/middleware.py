@@ -1649,17 +1649,27 @@ async def chat_web_search_handler(request: Request, form_data: dict, extra_param
     try:
         if kind == 'news':
             found = await asyncio.to_thread(_deepai_router.gather_news, last, country)
-            context = _deepai_router.news_context(found)
+            context = _deepai_router.news_context(found, question=last)
         else:
             found = await asyncio.to_thread(_deepai_router.gather_web, last, country)
-            context = _deepai_router.web_context(found)
+            context = _deepai_router.web_context(found, question=last)
     except Exception as e:
         log.exception(e)
-        found, context = [], _deepai_router.web_context([])
+        found, context = [], _deepai_router.web_context([], question=last)
     if geo and geo.get('country') and kind == 'price':
         currency, symbol = _DEEPAI_CURRENCY.get((geo.get('country_code') or '').upper(), ('', ''))
-        context += f'\nThe user is in {geo["country"]}; quote prices in {currency or "the local currency"} ({symbol}) from local shops.'
-    form_data['messages'] = add_or_update_system_message(context, form_data['messages'], append=True)
+        context = (
+            f'The user is in {geo["country"]}; quote prices in {currency or "the local currency"} ({symbol}) from local shops.\n'
+            + context
+        )
+    # Next to the question, not in the system message: the model keeps its system prompt
+    # ready between answers and would have to read all of it again if it changed.
+    # With files attached it stays in the system message, so the file search still uses the
+    # user's own words.
+    if form_data.get('files'):
+        form_data['messages'] = add_or_update_system_message(context, form_data['messages'], append=True)
+    else:
+        form_data['messages'] = _deepai_router.add_context(form_data['messages'], context, last)
     urls = [x['url'] for x in found]
     await event_emitter(
         {
